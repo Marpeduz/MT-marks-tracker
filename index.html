@@ -135,7 +135,16 @@
 
         <!-- Десктопная таблица (скрыта на узких экранах < 640px) -->
         <div class="hidden sm:block bg-slateCard border border-white/5 rounded-2xl shadow-2xl overflow-clip">
-            <table class="w-full text-left border-collapse">
+            <table class="w-full table-fixed text-left border-collapse">
+                <colgroup>
+                    <col>
+                    <col style="width: 8%">
+                    <col style="width: 9%">
+                    <col style="width: 9%">
+                    <col style="width: 11.5%">
+                    <col style="width: 9%">
+                    <col style="width: 14%">
+                </colgroup>
                 <thead class="sticky top-[65px] z-30 bg-[#12111C]/95 backdrop-blur-md border-b border-white/10 text-xs font-semibold text-slate-400 uppercase">
                     <tr>
                         <th class="py-3.5 px-4 cursor-pointer hover:text-white transition-colors select-none" onclick="sortTable('name')">
@@ -159,7 +168,7 @@
                         <th class="py-3.5 px-3 text-center">График</th>
                     </tr>
                 </thead>
-                <tbody id="tankTableBody" class="divide-y divide-white/5 text-sm">
+                <tbody id="tankTableBody" class="text-sm">
                     <!-- Скелетон при загрузке -->
                 </tbody>
             </table>
@@ -215,7 +224,7 @@
                     <button data-days="7" onclick="setChartTimeframe(7)" class="tf-btn px-2.5 py-1 rounded-lg text-xs font-medium transition-colors">7д</button>
                     <button data-days="30" onclick="setChartTimeframe(30)" class="tf-btn px-2.5 py-1 rounded-lg text-xs font-medium transition-colors">30д</button>
                     <button data-days="90" onclick="setChartTimeframe(90)" class="tf-btn px-2.5 py-1 rounded-lg text-xs font-medium transition-colors">90д</button>
-                    <button data-days="all" onclick="setChartTimeframe('all')" class="tf-btn px-2.5 py-1 rounded-lg text-xs font-medium transition-colors">Все</button>
+                    <button data-days="365" onclick="setChartTimeframe(365)" class="tf-btn px-2.5 py-1 rounded-lg text-xs font-medium transition-colors">1 год</button>
                 </div>
             </div>
 
@@ -270,8 +279,18 @@
         
         let activeTankId = null;
         let activeTankHistory = [];
-        let currentTimeframe = 'all';
+        let currentTimeframe = 365;
         let chartInstance = null;
+
+        // Виртуализация десктопной таблицы: в DOM только видимое окно строк
+        const VIRTUAL_ROW_HEIGHT = 62;
+        const VIRTUAL_OVERSCAN = 8;
+        const VIRTUAL_MIN_RENDER = 24;
+        const ROMAN_TIERS = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'];
+        let currentFilteredRows = [];
+        let virtualRange = { start: -1, end: -1 };
+        let virtualUpdateScheduled = false;
+        let isDesktopLayout = window.matchMedia('(min-width: 640px)').matches;
 
         const nationNames = {
             'ussr': 'СССР',
@@ -869,6 +888,137 @@
             }
         }
 
+        // Разметка одной строки десктопной таблицы
+        function buildTankRowHtml(t) {
+            const m = t.marks || {};
+            const tierDisplay = ROMAN_TIERS[t.tier] || t.tier;
+            const isPrem = Boolean(t.is_premium || t.is_special);
+            const nationLabel = nationNames[t.nation] || (t.nation ? t.nation.toUpperCase() : '');
+            const safeName = escapeHtml(t.name);
+
+            return `
+                <tr onclick="openTankModal(${t.id})" class="tank-row hover:bg-white/[0.04] cursor-pointer transition-colors group">
+                    <td class="py-2.5 px-4 overflow-hidden">
+                        <div class="flex items-center gap-3 min-w-0">
+                            <div class="w-5 h-5 flex items-center justify-center shrink-0">
+                                ${getClassSvg(t.type, isPrem)}
+                            </div>
+                            ${getTankIconSvg(t.tag)}
+                            <div class="min-w-0 flex-1">
+                                <div class="font-medium text-white group-hover:text-neonGlow transition-colors leading-snug truncate" title="${safeName}">${safeName}</div>
+                                ${nationLabel ? `<span class="text-[10px] font-semibold tracking-wider text-slate-500 uppercase block truncate">${nationLabel}</span>` : ''}
+                            </div>
+                        </div>
+                    </td>
+                    <td class="py-2.5 px-3 text-center font-mono font-bold ${t.tier === 11 ? 'text-neonGlow' : 'text-slate-300'}">${tierDisplay}</td>
+                    <td class="py-2.5 px-3 text-center font-mono tabular-nums text-slate-300 font-medium">${formatNum(m['65'])}</td>
+                    <td class="py-2.5 px-3 text-center font-mono tabular-nums text-amber-400 font-semibold">${formatNum(m['85'])}</td>
+                    <td class="py-2.5 px-3 text-center font-mono tabular-nums">
+                        <span class="inline-block px-2.5 py-0.5 rounded-md bg-neonViolet/15 border border-neonViolet/40 text-neonGlow font-bold neon-text-shadow">
+                            ${formatNum(m['95'])}
+                        </span>
+                    </td>
+                    <td class="py-2.5 px-3 text-center font-mono tabular-nums text-cyan-400 font-semibold">${formatNum(m['100'])}</td>
+                    <td class="py-2.5 px-3 text-center" onclick="event.stopPropagation(); openTankModal(${t.id})">
+                        <button class="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-neonViolet text-slate-300 hover:text-white text-xs transition-colors inline-flex items-center gap-1.5">
+                            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z"></path></svg>
+                            <span>График</span>
+                        </button>
+                    </td>
+                </tr>
+            `;
+        }
+
+        // Разметка мобильной карточки
+        function buildMobileCardHtml(t) {
+            const m = t.marks || {};
+            const tierDisplay = ROMAN_TIERS[t.tier] || t.tier;
+            const isPrem = Boolean(t.is_premium || t.is_special);
+            const nationLabel = nationNames[t.nation] || '';
+
+            return `
+                <div onclick="openTankModal(${t.id})" class="bg-slateCard border border-white/5 rounded-2xl p-3.5 active:scale-[0.99] transition-transform">
+                    <div class="flex items-center justify-between gap-2 mb-3">
+                        <div class="flex items-center gap-2.5">
+                            ${getClassSvg(t.type, isPrem)}
+                            <div>
+                                <div class="font-bold text-white text-sm leading-tight">${escapeHtml(t.name)}</div>
+                                <div class="text-[10px] text-slate-400 mt-0.5">${tierDisplay} ур. ${nationLabel ? '• ' + nationLabel : ''}</div>
+                            </div>
+                        </div>
+                        <button class="px-2.5 py-1 rounded-lg bg-white/5 text-neonGlow text-xs flex items-center gap-1">
+                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z"></path></svg>
+                            График
+                        </button>
+                    </div>
+                    <div class="grid grid-cols-4 gap-1.5 font-mono tabular-nums text-center">
+                        <div class="bg-black/25 py-1.5 px-1 rounded-lg border border-white/5">
+                            <span class="text-[9px] font-sans text-slate-400 block uppercase font-bold">65%</span>
+                            <span class="text-xs font-bold text-slate-300">${formatNum(m['65'])}</span>
+                        </div>
+                        <div class="bg-black/25 py-1.5 px-1 rounded-lg border border-white/5">
+                            <span class="text-[9px] font-sans text-amber-500 block uppercase font-bold">85%</span>
+                            <span class="text-xs font-bold text-amber-400">${formatNum(m['85'])}</span>
+                        </div>
+                        <div class="bg-neonViolet/15 py-1.5 px-1 rounded-lg border border-neonViolet/40">
+                            <span class="text-[9px] font-sans text-neonGlow block uppercase font-bold">95%</span>
+                            <span class="text-xs font-bold text-neonGlow neon-text-shadow">${formatNum(m['95'])}</span>
+                        </div>
+                        <div class="bg-black/25 py-1.5 px-1 rounded-lg border border-white/5">
+                            <span class="text-[9px] font-sans text-cyan-500 block uppercase font-bold">100%</span>
+                            <span class="text-xs font-bold text-cyan-400">${formatNum(m['100'])}</span>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function buildVirtualSpacer(height) {
+            return `<tr class="virtual-spacer" aria-hidden="true" style="height:${height}px"><td colspan="7" style="height:${height}px"></td></tr>`;
+        }
+
+        function getVirtualRange(total) {
+            const tbody = document.getElementById('tankTableBody');
+            const bodyTop = tbody.getBoundingClientRect().top + window.scrollY;
+            const viewTop = Math.max(0, window.scrollY - bodyTop);
+            const viewBottom = window.scrollY + window.innerHeight - bodyTop;
+            const totalHeight = total * VIRTUAL_ROW_HEIGHT;
+            const clampedBottom = Math.max(0, Math.min(totalHeight, viewBottom));
+            const first = Math.floor(viewTop / VIRTUAL_ROW_HEIGHT);
+            const last = Math.ceil(clampedBottom / VIRTUAL_ROW_HEIGHT);
+            const start = Math.max(0, Math.min(total, first - VIRTUAL_OVERSCAN));
+            const end = Math.min(total, Math.max(last + VIRTUAL_OVERSCAN, start + VIRTUAL_MIN_RENDER, start));
+            return { start, end };
+        }
+
+        function updateVirtualTable(force = false) {
+            if (!isDesktopLayout) return;
+            const total = currentFilteredRows.length;
+            if (!total) return;
+
+            const range = getVirtualRange(total);
+            if (!force && range.start === virtualRange.start && range.end === virtualRange.end) return;
+            virtualRange = range;
+
+            const topHeight = range.start * VIRTUAL_ROW_HEIGHT;
+            const bottomHeight = (total - range.end) * VIRTUAL_ROW_HEIGHT;
+            let html = '';
+            if (topHeight > 0) html += buildVirtualSpacer(topHeight);
+            html += currentFilteredRows.slice(range.start, range.end).map(buildTankRowHtml).join('');
+            if (bottomHeight > 0) html += buildVirtualSpacer(bottomHeight);
+
+            document.getElementById('tankTableBody').innerHTML = html;
+        }
+
+        function scheduleVirtualUpdate() {
+            if (virtualUpdateScheduled || !isDesktopLayout) return;
+            virtualUpdateScheduled = true;
+            requestAnimationFrame(() => {
+                virtualUpdateScheduled = false;
+                updateVirtualTable();
+            });
+        }
+
         // Отрисовка таблицы и мобильных карточек
         function renderTable() {
             const tbody = document.getElementById('tankTableBody');
@@ -922,6 +1072,9 @@
                 return currentSort.asc ? valA - valB : valB - valA;
             });
 
+            currentFilteredRows = filtered;
+            virtualRange = { start: -1, end: -1 };
+
             if (filtered.length === 0) {
                 const emptyHtml = `
                     <div class="py-10 text-center text-slate-400">
@@ -933,91 +1086,15 @@
                 return;
             }
 
-            const romanTiers = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'];
-
-            // Десктопные строки (65% серебро, 85% золото, 95% главный неон, 100% циан)
-            tbody.innerHTML = filtered.map(t => {
-                const m = t.marks || {};
-                const tierDisplay = romanTiers[t.tier] || t.tier;
-                const isPrem = Boolean(t.is_premium || t.is_special);
-                const nationLabel = nationNames[t.nation] || (t.nation ? t.nation.toUpperCase() : '');
-
-                return `
-                    <tr onclick="openTankModal(${t.id})" class="hover:bg-white/[0.04] cursor-pointer transition-colors group">
-                        <td class="py-2.5 px-4">
-                            <div class="flex items-center gap-3">
-                                <div class="w-5 h-5 flex items-center justify-center shrink-0">
-                                    ${getClassSvg(t.type, isPrem)}
-                                </div>
-                                ${getTankIconSvg(t.tag)}
-                                <div>
-                                    <div class="font-medium text-white group-hover:text-neonGlow transition-colors leading-snug">${escapeHtml(t.name)}</div>
-                                    ${nationLabel ? `<span class="text-[10px] font-semibold tracking-wider text-slate-500 uppercase">${nationLabel}</span>` : ''}
-                                </div>
-                            </div>
-                        </td>
-                        <td class="py-2.5 px-3 text-center font-mono font-bold ${t.tier === 11 ? 'text-neonGlow' : 'text-slate-300'}">${tierDisplay}</td>
-                        <td class="py-2.5 px-3 text-center font-mono tabular-nums text-slate-300 font-medium">${formatNum(m['65'])}</td>
-                        <td class="py-2.5 px-3 text-center font-mono tabular-nums text-amber-400 font-semibold">${formatNum(m['85'])}</td>
-                        <td class="py-2.5 px-3 text-center font-mono tabular-nums">
-                            <span class="inline-block px-2.5 py-0.5 rounded-md bg-neonViolet/15 border border-neonViolet/40 text-neonGlow font-bold neon-text-shadow">
-                                ${formatNum(m['95'])}
-                            </span>
-                        </td>
-                        <td class="py-2.5 px-3 text-center font-mono tabular-nums text-cyan-400 font-semibold">${formatNum(m['100'])}</td>
-                        <td class="py-2.5 px-3 text-center" onclick="event.stopPropagation(); openTankModal(${t.id})">
-                            <button class="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-neonViolet text-slate-300 hover:text-white text-xs transition-colors inline-flex items-center gap-1.5">
-                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z"></path></svg>
-                                <span>График</span>
-                            </button>
-                        </td>
-                    </tr>
-                `;
-            }).join('');
-
-            // Мобильные карточки (65% серебро, 85% золото, 95% главный неон, 100% циан)
-            mobileContainer.innerHTML = filtered.map(t => {
-                const m = t.marks || {};
-                const tierDisplay = romanTiers[t.tier] || t.tier;
-                const isPrem = Boolean(t.is_premium || t.is_special);
-                const nationLabel = nationNames[t.nation] || '';
-
-                return `
-                    <div onclick="openTankModal(${t.id})" class="bg-slateCard border border-white/5 rounded-2xl p-3.5 active:scale-[0.99] transition-transform">
-                        <div class="flex items-center justify-between gap-2 mb-3">
-                            <div class="flex items-center gap-2.5">
-                                ${getClassSvg(t.type, isPrem)}
-                                <div>
-                                    <div class="font-bold text-white text-sm leading-tight">${escapeHtml(t.name)}</div>
-                                    <div class="text-[10px] text-slate-400 mt-0.5">${tierDisplay} ур. ${nationLabel ? '• ' + nationLabel : ''}</div>
-                                </div>
-                            </div>
-                            <button class="px-2.5 py-1 rounded-lg bg-white/5 text-neonGlow text-xs flex items-center gap-1">
-                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z"></path></svg>
-                                График
-                            </button>
-                        </div>
-                        <div class="grid grid-cols-4 gap-1.5 font-mono tabular-nums text-center">
-                            <div class="bg-black/25 py-1.5 px-1 rounded-lg border border-white/5">
-                                <span class="text-[9px] font-sans text-slate-400 block uppercase font-bold">65%</span>
-                                <span class="text-xs font-bold text-slate-300">${formatNum(m['65'])}</span>
-                            </div>
-                            <div class="bg-black/25 py-1.5 px-1 rounded-lg border border-white/5">
-                                <span class="text-[9px] font-sans text-amber-500 block uppercase font-bold">85%</span>
-                                <span class="text-xs font-bold text-amber-400">${formatNum(m['85'])}</span>
-                            </div>
-                            <div class="bg-neonViolet/15 py-1.5 px-1 rounded-lg border border-neonViolet/40">
-                                <span class="text-[9px] font-sans text-neonGlow block uppercase font-bold">95%</span>
-                                <span class="text-xs font-bold text-neonGlow neon-text-shadow">${formatNum(m['95'])}</span>
-                            </div>
-                            <div class="bg-black/25 py-1.5 px-1 rounded-lg border border-white/5">
-                                <span class="text-[9px] font-sans text-cyan-500 block uppercase font-bold">100%</span>
-                                <span class="text-xs font-bold text-cyan-400">${formatNum(m['100'])}</span>
-                            </div>
-                        </div>
-                    </div>
-                `;
-            }).join('');
+            // Рендерим только активную раскладку: на десктопе — окно строк таблицы,
+            // на мобильных — карточки. Скрытый вариант не занимает DOM.
+            if (isDesktopLayout) {
+                mobileContainer.innerHTML = '';
+                updateVirtualTable(true);
+            } else {
+                tbody.innerHTML = '';
+                mobileContainer.innerHTML = filtered.map(buildMobileCardHtml).join('');
+            }
         }
 
         function sortTable(field) {
@@ -1216,6 +1293,29 @@
             setChartTimeframe(currentTimeframe);
         }
 
+        function parseIsoDateUtc(value) {
+            const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value || '');
+            if (!match) return null;
+            const time = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+            return Number.isFinite(time) ? time : null;
+        }
+
+        // Период считается в календарных сутках от последней даты в истории,
+        // а не по количеству точек: пропущенные дни не растягивают окно.
+        function filterHistoryByDays(history, days) {
+            if (!Number.isFinite(days) || days <= 0) return history;
+
+            let latestTime = null;
+            for (const point of history) {
+                const time = parseIsoDateUtc(point.date);
+                if (time !== null && (latestTime === null || time > latestTime)) latestTime = time;
+            }
+            if (latestTime === null) return history;
+
+            const cutoff = new Date(latestTime - (days - 1) * 86400000).toISOString().slice(0, 10);
+            return history.filter(point => typeof point.date === 'string' && point.date >= cutoff);
+        }
+
         function setChartTimeframe(days) {
             currentTimeframe = days;
 
@@ -1228,10 +1328,11 @@
                 }
             });
 
-            let sliced = activeTankHistory;
-            if (days !== 'all' && activeTankHistory.length > Number(days)) {
-                sliced = activeTankHistory.slice(-Number(days));
-            }
+            const periodDays = days === 'all' ? null : Number(days);
+            let sliced = periodDays === null
+                ? activeTankHistory
+                : filterHistoryByDays(activeTankHistory, periodDays);
+            if (!sliced.length) sliced = activeTankHistory.slice(-1);
 
             const labels = sliced.map(h => h.date);
             const data95 = sliced.map(h => h['95']);
@@ -1317,6 +1418,17 @@
             if (e.key === 'Escape') {
                 setNationMenuOpen(false);
                 closeModal();
+            }
+        });
+
+        window.addEventListener('scroll', scheduleVirtualUpdate, { passive: true });
+        window.addEventListener('resize', () => {
+            const nowDesktop = window.matchMedia('(min-width: 640px)').matches;
+            if (nowDesktop !== isDesktopLayout) {
+                isDesktopLayout = nowDesktop;
+                renderTable();
+            } else {
+                scheduleVirtualUpdate();
             }
         });
 

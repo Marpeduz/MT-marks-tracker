@@ -11,3 +11,8 @@ body { background-color: #0B0B10; color: #F8FAFC; }
 .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #8B5CF6; }
 
 .neon-text-shadow { text-shadow: 0 0 12px rgba(192, 132, 252, 0.45); }
+
+/* Виртуализованная таблица: фиксированная высота строки и spacer-строки */
+.tank-row { height: 62px; }
+.tank-row > td { vertical-align: middle; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05); }
+.virtual-spacer td { padding: 0 !important; border: 0 !important; }
