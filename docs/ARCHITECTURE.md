@@ -37,16 +37,15 @@
 │  ├─ icons.svg               # единый спрайт всех иконок танков
 │  ├─ app.css                 # собранный Tailwind
 │  ├─ input.css               # исходники CSS
-│  ├─ app.js                  # вынесенный клиентский JS
-│  └─ vendor/chart.umd.min.js
+│  ├─ icons.svg               # единый спрайт всех иконок танков
+│  └─ vendor/chart.umd.min.js # локальная сборка Chart.js 4.6.3
 ├─ tailwind.config.js
 ├─ tests/
 │  └─ test_pipeline.py
 ├─ docs/ARCHITECTURE.md
 ├─ index.html
 ├─ requirements.txt
-├─ README.md
-└─ agents.md
+└─ README.md
 ```
 
 ## Контуры данных
@@ -128,7 +127,7 @@ Pydantic проверяет типы и диапазоны. Отдельный �
 
 Запуск: `python scripts/update.py marks` (по умолчанию), `python scripts/update.py vehicles`, `python scripts/update.py icons`. Если `vehicles.json` отсутствует, контур марок создаёт его из API.
 
-Иконки танков собраны в `assets/icons.svg`: один запрос вместо 787, внутренние `id` и CSS-классы изолированы префиксом символа. Пересборка — команда `icons`; при росте справочника её нужно добавить в `sync-vehicles.yml`.
+Иконки танков собраны в `assets/icons.svg`: один запрос вместо 787, внутренние `id` и CSS-классы изолированы префиксом символа. Пересборка — команда `icons`; она уже включена в `sync-vehicles.yml`.
 
 ## Атомарность
 
@@ -158,7 +157,8 @@ os.replace(tmp, path)
 
 - Все фильтры, поиск и сортировка — в браузере.
 - `fetch` с `cache: 'no-cache'` вместо `?v=Date.now()`: GitHub Pages отдаёт ETag, лишние 200 КБ на каждый визит не нужны.
-- Иконки берутся из `icons_url` в `latest.json`, а не из захардкоженного URL.
+- Иконки танков приходят из локального спрайта `assets/icons.svg` (однократная инъекция в DOM + `<use>`), а не из захардкоженного URL. `icons_url` в данных используется только пайплайном при пересборке спрайта.
+- Chart.js 4.6.3 подключён локально из `assets/vendor/chart.umd.min.js`; внешних CDN-запросов у сайта нет.
 - Названия из внешнего API экранируются перед `innerHTML`.
 - Tailwind собран в `assets/app.css`, Play CDN удалён. Пересборка: `python scripts/build_css.py` — standalone CLI без Node.js, бинарник кэшируется в `.cache/tailwind/`.
 - Состояние фильтров дублируется в URL (`?tier=10,11&nation=ussr&sort=m95.desc`) и в `localStorage`. Дискретные изменения пишут `pushState`, поиск — `replaceState` с задержкой. Кнопка «Назад» восстанавливает фильтры. При загрузке URL имеет приоритет над `localStorage`.
